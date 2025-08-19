@@ -1,0 +1,175 @@
+<!DOCTYPE html>
+<html lang="zh-TW">
+<head>
+  <meta charset="UTF-8">
+  <title>迷宮遊戲 3D - 75x75</title>
+  <style>
+    body { margin: 0; overflow: hidden; }
+    canvas { display: block; }
+    #minimap {
+      position: absolute;
+      top: 10px;
+      right: 10px;
+      width: 200px;
+      height: 200px;
+      background-color: rgba(0,0,0,0.5);
+      border: 2px solid white;
+    }
+  </style>
+</head>
+<body>
+  <canvas id="gameCanvas"></canvas>
+  <canvas id="minimap"></canvas>
+
+  <script src="https://cdn.jsdelivr.net/npm/three@0.158.0/build/three.min.js"></script>
+  <script>
+    const size = 75;
+    const mazeData = Array(size).fill(0).map(() => Array(size).fill(1));
+
+    function generateMaze(x, y) {
+      mazeData[y][x] = 0;
+      const dirs = [[0,2],[2,0],[0,-2],[-2,0]];
+      for (let i = dirs.length - 1; i > 0; i--) {
+        const j = Math.floor(Math.random() * (i + 1));
+        [dirs[i], dirs[j]] = [dirs[j], dirs[i]];
+      }
+      for (const [dx, dy] of dirs) {
+        const nx = x + dx;
+        const ny = y + dy;
+        if (nx > 0 && nx < size && ny > 0 && ny < size && mazeData[ny][nx] === 1) {
+          for(let ix=Math.min(x,nx); ix<=Math.max(x,nx); ix++){
+            for(let iy=Math.min(y,ny); iy<=Math.max(y,ny); iy++){
+              mazeData[iy][ix]=0;
+            }
+          }
+          generateMaze(nx, ny);
+        }
+      }
+    }
+
+    generateMaze(1,1);
+
+    const canvas = document.getElementById('gameCanvas');
+    const renderer = new THREE.WebGLRenderer({canvas, antialias: true});
+    renderer.setSize(window.innerWidth, window.innerHeight);
+
+    const scene = new THREE.Scene();
+    scene.background = new THREE.Color(0x444444);
+
+    const camera = new THREE.PerspectiveCamera(75, window.innerWidth/window.innerHeight, 0.1, 1000);
+
+    const light = new THREE.HemisphereLight(0xffffff, 0x444444);
+    light.position.set(0, 200, 0);
+    scene.add(light);
+
+    const floorGeometry = new THREE.PlaneGeometry(size, size);
+    const floorMaterial = new THREE.MeshStandardMaterial({color: 0x222222});
+    const floor = new THREE.Mesh(floorGeometry, floorMaterial);
+    floor.rotation.x = -Math.PI/2;
+    floor.position.set(size/2, 0, size/2);
+    scene.add(floor);
+
+    const wallGeometry = new THREE.BoxGeometry(1, 2, 1);
+    for(let y=0;y<size;y++){
+      for(let x=0;x<size;x++){
+        if(mazeData[y][x]===1){
+          const color = (x + y) % 2 === 0 ? 0x000000 : 0xffffff;
+          const wallMaterial = new THREE.MeshStandardMaterial({color: color});
+          const wall = new THREE.Mesh(wallGeometry, wallMaterial);
+          wall.position.set(x+0.5,1,y+0.5);
+          scene.add(wall);
+        }
+      }
+    }
+
+    const endGeometry = new THREE.BoxGeometry(1,0.1,1);
+    const endMaterial = new THREE.MeshStandardMaterial({color: 0x00ff00});
+    const endMesh = new THREE.Mesh(endGeometry,endMaterial);
+    endMesh.position.set(size-1+0.5,0.05,size-1+0.5);
+    scene.add(endMesh);
+
+    const player = new THREE.Object3D();
+    player.position.set(1, 1.6, 1);
+    scene.add(player);
+
+    camera.position.set(player.position.x, player.position.y, player.position.z);
+    camera.lookAt(new THREE.Vector3(player.position.x + Math.sin(0), player.position.y, player.position.z + Math.cos(0)));
+
+    const velocity = 0.1;
+    const keys = {};
+    document.addEventListener('keydown', e => keys[e.key.toLowerCase()] = true);
+    document.addEventListener('keyup', e => keys[e.key.toLowerCase()] = false);
+
+    let isMouseDown = false;
+    let previousMouseX = 0;
+    let rotationY = 0;
+    document.addEventListener('mousedown', e => { isMouseDown = true; previousMouseX = e.clientX; });
+    document.addEventListener('mouseup', e => { isMouseDown = false; });
+    document.addEventListener('mousemove', e => {
+      if(isMouseDown){
+        const deltaX = e.clientX - previousMouseX;
+        previousMouseX = e.clientX;
+        rotationY -= deltaX * 0.002;
+      }
+    });
+
+    function checkCollision(pos){
+      const x = Math.floor(pos.x);
+      const z = Math.floor(pos.z);
+      if(x<0 || x>=size || z<0 || z>=size) return false;
+      return mazeData[z][x] === 0;
+    }
+
+    const minimap = document.getElementById('minimap');
+    const mmCtx = minimap.getContext('2d');
+    function drawMinimap(){
+      mmCtx.clearRect(0,0,200,200);
+      const scale = 200/size;
+      for(let y=0;y<size;y++){
+        for(let x=0;x<size;x++){
+          mmCtx.fillStyle = mazeData[y][x]===1?'white':'black';
+          mmCtx.fillRect(x*scale, y*scale, scale, scale);
+        }
+      }
+      mmCtx.fillStyle = 'red';
+      mmCtx.fillRect(player.position.x*scale, player.position.z*scale, scale, scale);
+      mmCtx.fillStyle = 'green';
+      mmCtx.fillRect(size-1*scale, size-1*scale, scale, scale);
+    }
+
+    function animate(){
+      requestAnimationFrame(animate);
+
+      let direction = new THREE.Vector3();
+      if(keys['w']) direction.z -= 1;
+      if(keys['s']) direction.z += 1;
+      if(keys['a']) direction.x -= 1;
+      if(keys['d']) direction.x += 1;
+
+      if(direction.length() > 0){
+        direction.normalize();
+        const angle = rotationY;
+        const dx = direction.x * Math.cos(angle) - direction.z * Math.sin(angle);
+        const dz = direction.x * Math.sin(angle) + direction.z * Math.cos(angle);
+        const newPos = player.position.clone();
+        newPos.x += dx * velocity;
+        newPos.z += dz * velocity;
+        if(checkCollision(new THREE.Vector3(newPos.x, player.position.y, player.position.z))) player.position.x = newPos.x;
+        if(checkCollision(new THREE.Vector3(player.position.x, player.position.y, newPos.z))) player.position.z = newPos.z;
+      }
+
+      camera.position.set(player.position.x, player.position.y, player.position.z);
+      camera.lookAt(new THREE.Vector3(player.position.x + Math.sin(rotationY), player.position.y, player.position.z + Math.cos(rotationY)));
+
+      drawMinimap();
+      renderer.render(scene, camera);
+
+      if(Math.floor(player.position.x)===size-1 && Math.floor(player.position.z)===size-1){
+        setTimeout(()=>alert('你到達終點了！'),100);
+      }
+    }
+
+    animate();
+  </script>
+</body>
+</html>
